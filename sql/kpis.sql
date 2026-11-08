@@ -16,9 +16,10 @@
 --     MAE-type KPIs use ABS(prediction_error); the signed mean is the model
 --     bias. RMSE weights big mistakes more than MAE does.
 --
--- The dashboard does NOT read CSV files: connect Power BI to MySQL
--- (localhost:3306, database happiness_db) and build the 4 visuals on these
--- same aggregations (see dashboards/README.md for the DAX equivalents).
+-- The dashboard does NOT read CSV files: the official Power BI report is
+-- dashboards/happiness_dashboard.pbix (open it in Power BI Desktop connected
+-- to MySQL localhost:3306/happiness_db and hit Refresh); sql/kpis.sql returns
+-- the same aggregations its DAX measures compute.
 -- =============================================================================
 
 

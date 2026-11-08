@@ -24,7 +24,6 @@ and a **Power BI** dashboard reads the database to present the KPIs.
 7. [Dashboard & KPIs explanation](#7-dashboard--kpis-explanation)
 8. [Step-by-step execution guide](#8-step-by-step-execution-guide)
 9. [Repository layout](#9-repository-layout)
-10. [Presentation guide](#10-presentation-guide)
 
 ---
 
@@ -394,38 +393,51 @@ Key design decisions:
 ## 7. 📈 Dashboard & KPIs explanation
 
 The **official interactive deliverable** is the Power BI Desktop report
-`dashboards/happiness_dashboard.pbix`, which connects **directly to MySQL**
+`dashboards/happiness_dashboard.pbix`, connected **directly to MySQL 8**
 (`localhost:3306`, db `happiness_db`, user `happiness_user`) — never to CSVs.
-The 4 reference views below are static renders of the same aggregations as
-`sql/kpis.sql`, served from `happiness_db` exactly as Power BI reads them;
-the human stores the .pbix in `dashboards/` and accompanies/updates them with
-the real Power BI captures. Full setup, star-model relationships and DAX
-measures are in [`dashboards/README.md`](dashboards/README.md).
+It loads the star schema written by the streaming consumer: the analytical
+tables `fact_predictions`, `dim_country` and `dim_date`, plus the raw landing
+table `raw_happiness_events` for the ingestion audit.
+
+* **Star-model relationships:** `dim_country[country_id] 1:*  fact_predictions[country_id]`
+  and `dim_date[date_id] 1:*  fact_predictions[date_id]` (single-direction
+  filters, dimensions on the "one" side).
+* **DAX measures** behind the visuals (mirroring `sql/kpis.sql`):
+  `MAE = AVERAGE([prediction_error_abs])`,
+  `RMSE = SQRT(AVERAGEX(fact_predictions, [prediction_error]^2))`,
+  `Mean Signed Error = AVERAGE([prediction_error])`,
+  `Predictions Count = COUNTROWS(fact_predictions)`,
+  `Avg Actual Score = AVERAGE([actual_score])`,
+  `Avg Predicted Score = AVERAGE([predicted_score])`
+  (with `prediction_error_abs = ABS(prediction_error)` as a calculated column).
 
 ### The 4 KPI families (`sql/kpis.sql`)
 
 | # | KPI | Meaning | Live value (235 streamed test events) |
 |---|-----|---------|----------------------------------------|
 | 1 | **Average prediction error** | Global MAE **0.4321**, RMSE **0.5566**, signed bias **−0.049** (slight overshoot tendency), plus the same per survey year (MAE range 0.36–0.50) | The dashboard MAE **exactly equals** the offline test MAE — same 235 rows, streamed through Kafka end to end |
-| 2 | **Predictions by country** | Country ranking with count, avg predicted vs avg actual score and MAE: model hits most with **Italy** (MAE 0.06), fails most with **Rwanda** (MAE 1.52, systematic overshoot on very low scores) | 140 countries streamed |
+| 2 | **Predictions by country** | Ranking with count, avg predicted vs avg actual score and MAE for all **140 countries**. Worst MAE (bar visual): **Rwanda 1.52** (systematic overshoot on very low scores), **Sri Lanka 1.45, Brazil 1.44, Moldova 1.37, Israel 1.20, Botswana 1.19, Guatemala 1.08, Cambodia 1.05**; best with `n >= 2`: **Italy** (MAE **0.06**, `n = 3`) | 140 countries streamed | 
 | 3 | **Predicted vs actual** | Event-level scatter detail: real score, predicted score, signed error, absolute error and % deviation, ready for a scatter diagonal (y = x) | 235 rows, error = actual − predicted recomputed to < 1e-12 |
 | 4 | **Trend over time** | Actual vs predicted score and mean error by `report_year` (2015–2019 waves) and by emission instant of the stream | Per-wave breakdown exposes the 2016/2017 factor-scale break |
 | + | **Ingestion quality (extra)** | `raw_happiness_events` status distribution: `VALID` 95.9 % / `INVALID_SCHEMA` 1.6 % / `INVALID_VALUES` 2.4 % | The resilience proof, queryable |
 
-### The 4 KPI reference views (served from `happiness_db`)
+### The two report pages (real Power BI Desktop captures)
 
-![KPI cards](dashboards/screenshots/01_kpi_cards.png)
+![Power BI Dashboard — Main KPIs](dashboards/screenshots/Happiness_Dashboard.png)
 
-![Predicted vs Actual scatter](dashboards/screenshots/02_scatter_actual_vs_predicted.png)
+*Fig. 6 — Main dashboard page: the 4 KPI cards (MAE 0.43, RMSE 0.56, mean
+signed error −0.05, 235 predictions) plus the `Report year` slicer; the
+`Predicted vs actual score (by country)` scatter with its dashed y = x
+diagonal; the `MAE by country (worst first)` bars headed by Rwanda (1.52) and
+Sri Lanka (1.45); and the two bottom charts, `Actual vs predicted score by
+report year` and `MAE by report year`.*
 
-![MAE by country](dashboards/screenshots/03_mae_by_country.png)
+![Power BI Dashboard — Ingestion Quality](dashboards/screenshots/Happiness_IngestionQuality.png)
 
-![Trend by report year](dashboards/screenshots/04_trend_by_year.png)
-
-*Figs. 6–9 — The 4 dashboard views, rendered from `fact_predictions` in
-`happiness_db` (the same 235-row analytical set Power BI reads). The Power BI
-report (`dashboards/happiness_dashboard.pbix`) implements each one with the DAX
-measures from `dashboards/README.md` §3.*
+*Fig. 7 — Ingestion-quality & resiliency page over `raw_happiness_events`:
+245 messages received, 95.9 % valid (235 `VALID`), 6 `INVALID_VALUES` and
+4 `INVALID_SCHEMA` — the deliberately injected broken messages were stored,
+classified and kept out of the KPIs without crashing the consumer.*
 
 ### Analytical findings
 
@@ -450,12 +462,12 @@ Everything runs locally with Docker + Python 3.12. From a fresh clone:
 
 * Docker Desktop (Kafka + MySQL run in containers)
 * Python 3.12
-* (only for the dashboard) Power BI Desktop + [MySQL Connector/NET](https://dev.mysql.com/downloads/connector/net/) — see `dashboards/README.md`
+* (only for step 9) Power BI Desktop + [MySQL Connector/NET](https://dev.mysql.com/downloads/connector/net/)
 
 ### 1. Infrastructure
 
 ```powershell
-git clone <your-repo-url> Workshop-3
+git clone https://github.com/Juanseto2903/Streaming-ETL-with-Apache-Kafka-and-Machine-Learning.git Workshop-3
 cd Workshop-3
 
 copy .env.example .env        # Windows (use `cp` on Linux/macOS)
@@ -526,8 +538,13 @@ Expected headline row: `n_predictions=235, mae_global=0.4321, rmse_global=0.5566
 
 ### 9. Dashboard
 
-Open `dashboards/README.md` and follow its step-by-step Power BI connection
-(`localhost:3306` → `happiness_db`) and visual-by-visual build guide.
+Open `dashboards/happiness_dashboard.pbix` in **Power BI Desktop**. First
+install [MySQL Connector/NET](https://dev.mysql.com/downloads/connector/net/)
+(the .NET provider Power BI needs to reach MySQL). Then open the report and hit
+**Refresh** — the MySQL source is already configured for `localhost:3306` /
+`happiness_db` with user `happiness_user`; enter that password from your `.env`
+if Power BI prompts for credentials. The two report pages load 100 % from
+MySQL, never from CSVs.
 
 ### 10. Reproducibility guarantees
 
@@ -563,20 +580,11 @@ Workshop-3/
 │   ├── create_tables.sql        # star schema (idempotent, utf8mb4)
 │   └── kpis.sql                 # the 4 KPI families + ingestion audit
 ├── dashboards/
-│   ├── README.md                # Power BI guide + DAX + presentation plan
-│   ├── happiness_dashboard.pbix # Power BI report (saved from Power BI Desktop)
+│   ├── happiness_dashboard.pbix # official Power BI report (reads happiness_db via MySQL)
 │   ├── diagrams/                # README figures (architecture, star schema, EDA/model evidence)
-│   └── screenshots/             # 4 KPI reference views (+ your Power BI captures)
+│   └── screenshots/             # real Power BI captures (dashboard page + ingestion quality)
 ├── docker-compose.yml           # Kafka (KRaft) + MySQL 8 (+ optional Kafka UI)
 ├── requirements.txt             # pinned dependencies
 ├── .env.example                 # configuration template (never commit .env)
 └── README.md                    # this file
 ```
-
-<a id="10-presentation-guide"></a>
-## 10. 🎤 Presentation guide
-
-The oral-defense outline (architecture in one picture, why OLS is the right
-simple baseline, the live resilience demo against broken messages, and how the
-KPI numbers were verified end to end) is in
-[`dashboards/README.md` § 5](dashboards/README.md#5-oral-presentation-quick-guide-30-of-the-grade).
